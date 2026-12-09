@@ -104,3 +104,6 @@ apps/praxis-desktop/src-tauri/resources/
 
 # Scratch scripts and captures agents leave at the repo root. Nothing here is part of the project.
 /tmp/
+
+# Generated test and capture output; indexing it only adds noise.
+/output/

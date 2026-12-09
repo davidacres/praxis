@@ -879,6 +879,14 @@ fn session_server_config(
     })
 }
 
+/// The nearest ancestor of `folder` that holds a `.git` entry (a directory, or a file for worktrees).
+fn git_root(folder: &Path) -> Option<PathBuf> {
+    folder
+        .ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
 /// Code and knowledge tools for both folder-backed and folderless agent sessions, as an ACP
 /// stdio `mcpServers` entry. The folder is registered, indexed in the background and granted
 /// to the provider; if that fails the server still serves previously granted repositories.
@@ -911,12 +919,21 @@ pub fn session_server(
                 .into());
         }
         let normalized = std::fs::canonicalize(folder).unwrap_or_else(|_| PathBuf::from(folder));
-        let existing = list["data"].as_array().into_iter().flatten().find(|r| {
-            r["root"].as_str().is_some_and(|root| {
-                root == folder
-                    || std::fs::canonicalize(root).ok().as_deref() == Some(normalized.as_path())
+        let registered = |path: &Path, raw: &str| {
+            list["data"].as_array().into_iter().flatten().find(|r| {
+                r["root"].as_str().is_some_and(|root| {
+                    root == raw || std::fs::canonicalize(root).ok().as_deref() == Some(path)
+                })
             })
-        });
+        };
+        // A session started in a subfolder of a repository the person already indexes searches that
+        // whole repository, so docs and code beside the working folder are reachable. A repository
+        // that is not registered is never indexed on a session's behalf: only the folder is.
+        let repository_root = git_root(&normalized).filter(|root| *root != normalized);
+        let existing = repository_root
+            .as_deref()
+            .and_then(|root| registered(root, &root.to_string_lossy()))
+            .or_else(|| registered(&normalized, folder));
         let repository_id = match existing.and_then(|r| r["id"].as_str()) {
             Some(id) => id.to_owned(),
             None => {
@@ -984,6 +1001,20 @@ mod bundled_lookup_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn git_root_is_the_nearest_ancestor_with_a_git_entry() {
+        let root = scratch("gitroot");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let nested = root.join("apps").join("desktop");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(git_root(&nested), Some(root.clone()));
+        assert_eq!(git_root(&root), Some(root.clone()));
+        // A worktree's `.git` is a file, and the nearer one wins.
+        touch(&nested.join(".git"));
+        assert_eq!(git_root(&nested), Some(nested.clone()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

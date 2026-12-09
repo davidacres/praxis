@@ -139,10 +139,19 @@ public sealed class ServiceRuntime : IDisposable
         }
         catch (KeyNotFoundException) { return Error("REPOSITORY_NOT_FOUND", "Repository is not registered."); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
-        { return Error("OPERATION_FAILED", "Operation could not complete; check source access, passive context and owner state."); }
-        catch (Microsoft.Data.Sqlite.SqliteException)
-        { return Error("OPERATION_FAILED", "The index database could not complete the operation; run doctor for integrity checks.", retryable: true); }
+        {
+            LogFailure(request, ex);
+            return Error("OPERATION_FAILED", "Operation could not complete; check source access, passive context and owner state.");
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException ex)
+        {
+            LogFailure(request, ex);
+            return Error("OPERATION_FAILED", "The index database could not complete the operation; run doctor for integrity checks.", retryable: true);
+        }
     }
+    /// <summary>The reply to a caller stays generic; the cause goes to the service's own stderr so a failure can be diagnosed.</summary>
+    private static void LogFailure(JsonObject request, Exception error) =>
+        Console.Error.WriteLine($"[code-intelligence] '{request["action"]}' failed: {error}");
     private bool DiskFull(Exception error) => StorageFailures.IsDiskFull(error, dataDirectory);
     private void RevokeRepositoryGrants(string repositoryId)
     {
